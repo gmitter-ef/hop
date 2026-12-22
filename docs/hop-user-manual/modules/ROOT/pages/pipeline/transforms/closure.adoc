@@ -16,16 +16,51 @@ under the License.
 ////
 :documentationPath: /pipeline/transforms/
 :language: en_US
-:description: The Closure transform allows you to generate a Reflexive Transitive Closure Table for the Mondrian OLAP engine.
+:description: The Closure transform turns parent-child rows into a closure table: every node with each of its ancestors and the number of levels between them.
 :page-engines: Hop Engine=yes, Single Threaded=yes, Native Spark=yes, Beam Spark=maybe, Beam Flink=maybe, Beam Dataflow=maybe
 
 = image:transforms/icons/closuregenerator.svg[Closure transform Icon, role="image-doc-icon"] Closure
 
 == Description
 
-The Closure transform allows you to generate a Reflexive Transitive Closure Table for the Mondrian OLAP engine.
-For more information on how a closure table can help Mondrian gain performance, go here Technically, this transform reads all input rows in memory and calculates all possible parent-child relationships.
-It attaches the distance (in levels) from parent to child.
+The Closure transform turns parent-child rows (a node id and the id of its parent) into a closure table, also known as a reflexive transitive closure table.
+For every node it writes one row with the node itself at distance 0, and one row for each of its ancestors with the number of levels between them.
+
+With a closure table you can answer questions about a hierarchy with a simple join or filter instead of a recursive query, for example all nodes below a given node, the root of a node or the depth of a node.
+
+The transform reads all input rows into memory before it writes the closure table.
+
+== Example
+
+The input has one row per node with the id of its parent. A root has an empty parent:
+
+----
+root (0)
+├── child1_1 (1)
+│   ├── child1_2 (4)
+│   │   └── child1_3 (6)
+│   │       └── child1_4 (7)
+│   └── child2_2 (5)
+├── child2_1 (2)
+└── child3_1 (3)
+
+separate (8)
+----
+
+With `parent_id` as the parent ID field, `id` as the child ID field and `distance` as the distance field, the rows for `child1_3` (6) are:
+
+[options="header"]
+|===
+|parent_id|id|distance
+|6|6|0
+|4|6|1
+|1|6|2
+|0|6|3
+|===
+
+The output has these three fields only: the parent ID field now holds the ancestor, the child ID field the descendant, followed by the distance as an Integer.
+All other input fields, such as a name, are dropped: look them up again with a xref:pipeline/transforms/streamlookup.adoc[Stream Lookup] if you need them.
+The 9 nodes above give 23 rows: 9 rows of a node with itself and 14 rows of a node with one of its ancestors.
 
 == Options
 
@@ -33,11 +68,21 @@ It attaches the distance (in levels) from parent to child.
 |===
 |Option|Description
 |Transform name|The name that uniquely identifies the transform.
-|Parent ID field|The field name that contains the parent ID of the parent-child relationship.
-|Child ID field|The field name that contains the child ID of the parent-child relationship.
-|Distance field name|The name of the distance field that will be added to the output
-|Root is zero|Check this box if the root of the parent-child tree is not empty (null) but zero (0)
+|Parent ID field|The input field with the id of the parent of the node.
+|Child ID field|The input field with the id of the node.
+|Distance field name|The name of the Integer field with the number of levels between the ancestor and the descendant that is added to the output.
+|Root is zero|Check this box if the parent of a root is 0 instead of empty (null).
+The parent ID field must then be an Integer field, and no node can have the id 0.
 |===
+
+== Notes
+
+* A node whose parent is empty (or 0 with *Root is zero*) is a root: it only gets its own row at distance 0.
+* Each node should be in one input row only. A node can have one parent: when a child id occurs more than once, its last row wins.
+* A parent id that has no input row of its own appears as an ancestor of its children, but not with itself at distance 0.
+* The rows come out in no particular order: sort them afterwards if you need an order.
+* A cycle in the data (for example a root with a parent below it) or a hierarchy more than 50 levels deep stops the pipeline with the error `infinite loop detected:<id>`.
+* Run the transform as one copy: each copy only sees its own share of the rows.
 
 == Native Spark
 
@@ -45,4 +90,9 @@ On the native Spark engine the transform runs on one partition with all rows, as
 
 == Samples
 
-The samples project has `transforms/closure-generate-calculate-distance.hpl`, which builds a closure table from an employee hierarchy in a Data grid: each manager with every employee below them and the distance between them, and each employee with itself at distance 0.
+The samples project has these pipelines in `transforms`:
+
+* `closure-generate-calculate-distance.hpl` builds a closure table from an employee hierarchy in a Data grid: each manager with every employee below them and the distance between them, and each employee with itself at distance 0.
+* `closure-generator-tree-depth-and-root.hpl` builds the closure table of the tree in the example above and sorts it by descendant and distance.
+A Group by then finds the depth (the largest distance) and the root (the last ancestor) of every node, and a Stream Lookup adds the name back.
+A second Data grid with a cycle is connected over a disabled hop: enable that hop and disable the other one to see the `infinite loop detected` error.

@@ -29,7 +29,7 @@ import org.apache.hop.pipeline.PipelineMeta;
 import org.apache.hop.pipeline.transform.BaseTransform;
 import org.apache.hop.pipeline.transform.TransformMeta;
 
-/** Reads information from a database table by using freehand SQL */
+/** Generates a closure table from parent-child rows. */
 public class ClosureGenerator extends BaseTransform<ClosureGeneratorMeta, ClosureGeneratorData> {
 
   private static final Class<?> PKG = ClosureGeneratorMeta.class;
